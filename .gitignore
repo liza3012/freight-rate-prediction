@@ -1,0 +1,8 @@
+.venv/
+__pycache__/
+catboost_info/
+data/
+*.cbm
+validation_predictions.csv
+scorer_results/
+*.pdf
