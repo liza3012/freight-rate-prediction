@@ -34,7 +34,7 @@ december = pd.read_csv("data/december_chart_inputs.csv")
 
 december["predicted_rate"] = predict_ensemble(december, bundle).round(2)
 
-december.to_csv("data/december_chart_inputs.csv", index=False)
+december.to_csv("december_predictions.csv", index=False)
 
 print("December predictions saved:", len(december))
 print("All predictions completed successfully!")

@@ -6,6 +6,8 @@ from xgboost import XGBRegressor
 from lightgbm import LGBMRegressor
 from src.preprocess import clean_data, create_features
 
+
+# Original features for reproducing earlier experiments
 FEATURES = [
     "distance", "weight", "equipment", "pickup", "delivery",
     "month", "day", "day_of_week", "is_weekend",
@@ -13,6 +15,56 @@ FEATURES = [
 ]
 
 CATEGORICAL = ["equipment", "pickup", "delivery", "route"]
+
+# Selected features for the final geographic model
+GEO_FEATURES = [
+    "distance", "weight", "equipment", "day_of_week",
+    "pickup_lat", "pickup_lon",
+    "delivery_lat", "delivery_lon"
+]
+
+
+def build_city_lookup(df):
+    pickup = df[["pickup", "pickup_lat", "pickup_lon"]].copy()
+    pickup.columns = ["city", "lat", "lon"]
+
+    delivery = df[["delivery", "delivery_lat", "delivery_lon"]].copy()
+    delivery.columns = ["city", "lat", "lon"]
+
+    cities = pd.concat([pickup, delivery], ignore_index=True)
+
+    return cities.groupby("city")[["lat", "lon"]].median().to_dict()
+
+
+def prepare_geo_data(df, lookup):
+    df = df.copy()
+
+    df["weight"] = pd.to_numeric(
+        df["weight"], errors="coerce"
+    ).abs()
+
+    for location in ["pickup", "delivery"]:
+        for coordinate in ["lat", "lon"]:
+            column = f"{location}_{coordinate}"
+
+            if column not in df.columns:
+                df[column] = np.nan
+
+            df[column] = pd.to_numeric(
+                df[column], errors="coerce"
+            ).fillna(df[location].map(lookup[coordinate]))
+
+            limit = 90 if coordinate == "lat" else 180
+
+            if (
+                not np.isfinite(df[column]).all()
+                or (df[column].abs() > limit).any()
+            ):
+                raise ValueError(
+                    f"Missing or invalid coordinates in {column}"
+                )
+
+    return df
 
 
 def prepare_inputs(df, categories=None, features=None):
@@ -23,18 +75,25 @@ def prepare_inputs(df, categories=None, features=None):
 
     X = data[features].copy()
 
+    categorical = [
+        col for col in CATEGORICAL if col in X.columns
+    ]
+
     if categories is None:
         categories = {
             col: sorted(X[col].dropna().unique())
-            for col in CATEGORICAL
+            for col in categorical
         }
 
-    for col in CATEGORICAL:
-        X[col] = pd.Categorical(X[col], categories=categories[col])
+    for col in categorical:
+        X[col] = pd.Categorical(
+            X[col], categories=categories[col]
+        )
 
     return X, categories
 
-def train_ensemble(df, features=None, tunes=True):
+
+def train_ensemble(df, features=None, tuned=True, recency_days=None):
     if features is None:
         features = FEATURES
 
@@ -47,6 +106,11 @@ def train_ensemble(df, features=None, tunes=True):
 
     y = target / X["distance"]
     weights = X["distance"] / X["distance"].mean()
+
+    if recency_days is not None:
+        dates = pd.to_datetime(df["date"])
+        age = (dates.max() - dates).dt.days
+        weights = weights * (0.5 ** (age / recency_days))
 
     xgb = XGBRegressor(
         n_estimators=800 if tuned else 500,
@@ -81,7 +145,28 @@ def train_ensemble(df, features=None, tunes=True):
         "features": list(features)
     }
 
+
+def train_geo_ensemble(df):
+    lookup = build_city_lookup(df)
+    data = prepare_geo_data(df, lookup)
+
+    bundle = train_ensemble(
+        data,
+        features=GEO_FEATURES,
+        recency_days=30
+    )
+
+    bundle["coordinate_lookup"] = lookup
+
+    return bundle
+
+
 def predict_ensemble(df, bundle):
+    if "coordinate_lookup" in bundle:
+        df = prepare_geo_data(
+            df, bundle["coordinate_lookup"]
+        )
+
     X, _ = prepare_inputs(
         df,
         bundle["categories"],
@@ -99,11 +184,12 @@ def predict_ensemble(df, bundle):
 
     return predictions
 
+
 if __name__ == "__main__":
     df = pd.read_csv("data/train_test.csv")
 
-    bundle = train_ensemble(df)
+    bundle = train_geo_ensemble(df)
 
     joblib.dump(bundle, "freight_ensemble.joblib")
 
-    print("Final ensemble trained and saved successfully!")
+    print("Final geographic ensemble trained and saved successfully!")

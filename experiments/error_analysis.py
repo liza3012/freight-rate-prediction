@@ -1,9 +1,10 @@
 import pandas as pd
 from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
 from src.preprocess import clean_data
-from src.final_model import train_ensemble, predict_ensemble
+from src.final_model import train_geo_ensemble, predict_ensemble, prepare_geo_data
 
-df = clean_data(pd.read_csv("data/train_test.csv"))
+df = pd.read_csv("data/train_test.csv")
+df["date"] = pd.to_datetime(df["date"])
 
 folds = [
     ("2025-05-01", "2025-07-01"),
@@ -17,7 +18,7 @@ for start, end in folds:
     train = df[df["date"] < start]
     test = df[(df["date"] >= start) & (df["date"] < end)].copy()
 
-    bundle = train_ensemble(train)
+    bundle = train_geo_ensemble(train)
     test["predicted_rate"] = predict_ensemble(test, bundle)
 
     test["error"] = test["predicted_rate"] - test["posted_rate"]
@@ -76,7 +77,7 @@ from src.final_model import prepare_inputs
 sample = test.sample(n=200, random_state=42)
 
 X, _ = prepare_inputs(
-    sample,
+    prepare_geo_data(sample, bundle["coordinate_lookup"]),
     bundle["categories"],
     features=bundle["features"]
 )
@@ -119,4 +120,19 @@ print(contributions.reindex(
 print("Reconstructed rate per mile:", ensemble_shap[0].sum())
 print("Model rate per mile:",
       predict_ensemble(sample, bundle)[0] / sample.iloc[0]["distance"])
+rpm = analysis["posted_rate"] / analysis["distance"]
+unusual = (rpm < 1) | (rpm > 5)
+
+print("\nUnusual loads:", unusual.sum())
+print("Unusual percentage:", unusual.mean() * 100)
+
+print("Normal loads MAE:",
+      analysis.loc[~unusual, "absolute_error"].mean())
+
+print("Unusual loads MAE:",
+      analysis.loc[unusual, "absolute_error"].mean())
+
+print("Unusual loads share of total absolute error:",
+      analysis.loc[unusual, "absolute_error"].sum()
+      / analysis["absolute_error"].sum() * 100)
 plt.show()

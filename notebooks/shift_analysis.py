@@ -19,3 +19,19 @@ for month, group in df[df["posted_rate"].notna()].groupby("month"):
         "Quote correlation:", round(group["quote_signal"].corr(group["rate_per_mile"]), 3),
         "Market correlation:", round(group["market_index"].corr(group["rate_per_mile"]), 3)
     )
+
+    known_cities = set(train["pickup"]) | set(train["delivery"])
+
+unseen = (
+    ~validation["pickup"].isin(known_cities) |
+    ~validation["delivery"].isin(known_cities)
+)
+
+print("Unseen-city loads:", unseen.sum())
+print("Percentage:", round(unseen.mean() * 100, 2))
+
+new_cities = (
+    set(validation["pickup"]) | set(validation["delivery"])
+) - known_cities
+
+print("New cities:", sorted(new_cities))
