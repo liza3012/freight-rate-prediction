@@ -1,45 +1,40 @@
 import pandas as pd
-from catboost import CatBoostRegressor
-from preprocess import clean_data, create_features
+import joblib
+from src.final_model import predict_ensemble
 
-model = CatBoostRegressor()
-model.load_model("freight_model.cbm")
+bundle = joblib.load("freight_ensemble.joblib")
 
+# Predict all validation loads
 validation = pd.read_csv("data/validation.csv")
-validation = create_features(clean_data(validation))
-
-print("Validation records:", len(validation))
-
-features = ["distance", "weight", "equipment", "pickup",
-            "delivery", "month", "day", "day_of_week", "is_weekend"]
-
-validation["predicted_rate"] = model.predict(validation[features]) * validation["distance"]
-
-print(validation[["load_id", "predicted_rate"]].head())
-
 template = pd.read_csv("data/validation_predictions_template.csv")
+
+if len(validation) != 12000 or len(template) != 12000:
+    raise ValueError("Expected 12,000 validation records")
+
+if validation["load_id"].duplicated().any() or template["load_id"].duplicated().any():
+    raise ValueError("Duplicate load IDs")
+
+if set(validation["load_id"]) != set(template["load_id"]):
+    raise ValueError("Validation and template IDs do not match")
+
+validation["predicted_rate"] = predict_ensemble(validation, bundle)
 
 template["predicted_rate"] = template["load_id"].map(
     validation.set_index("load_id")["predicted_rate"]
 ).round(2)
 
-template.to_csv("validation_predictions.csv", index=False)
+template[["load_id", "predicted_rate"]].to_csv(
+    "validation_predictions.csv", index=False
+)
 
-print("Predictions saved:", len(template))
-print("Missing predictions:", template["predicted_rate"].isnull().sum())
+print("Validation predictions saved:", len(template))
 
+# Predict December freight rates
 december = pd.read_csv("data/december_chart_inputs.csv")
-december = create_features(clean_data(december))
 
-december["predicted_rate"] = (
-    model.predict(december[features]) * december["distance"]
-).round(2)
+december["predicted_rate"] = predict_ensemble(december, bundle).round(2)
 
-print(december[["date", "predicted_rate"]])
+december.to_csv("data/december_chart_inputs.csv", index=False)
 
-columns = ["pickup", "delivery", "distance", "equipment",
-           "weight", "date", "predicted_rate"]
-
-december[columns].to_csv("data/december_chart_inputs.csv", index=False)
-
-print("December predictions saved!")
+print("December predictions saved:", len(december))
+print("All predictions completed successfully!")

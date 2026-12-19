@@ -1,5 +1,5 @@
 import pandas as pd
-from preprocess import clean_data, create_features
+from src.preprocess import clean_data, create_features
 from sklearn.compose import ColumnTransformer
 from sklearn.preprocessing import OneHotEncoder
 from sklearn.impute import SimpleImputer

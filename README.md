@@ -1,62 +1,118 @@
 # Freight Rate Prediction
 
-This project predicts freight transportation costs using machine learning.
+An ML pipeline for predicting freight transportation prices
+from historical shipment records.
+
+## Dataset
+
+- Development data: 48,000 labeled loads (January–October 2025)
+- Final validation: 12,000 unlabeled loads (November–December 2025)
+- December chart: 31 fixed-route daily predictions
+- Target variable: posted_rate
 
 ## Approach
 
-- Explored 48,000 historical freight records.
-- Treated zero and negative weights as missing values.
-- Created date-related features.
-- Used January–August for training and September–October for validation.
-- Compared Linear Regression and three CatBoost configurations.
-- Selected the CatBoost rate-per-mile model based on its lowest MAE.
+- Identified missing values, invalid weights and unusual freight prices.
+- Compared native missing-value handling and two median imputation strategies.
+- Investigated temporal distribution shifts and unstable quote signals.
+- Engineered route, calendar and cyclical weekday features.
+- Used expanding-window time-series cross-validation.
+- Compared regression models and tuned their hyperparameters.
+- Selected a distance-weighted XGBoost and LightGBM ensemble.
+- Investigated model errors and feature importance using TreeSHAP.
 
-## Model Results
+## Validation Strategy
 
-| Model | MAE | RMSE | R2 |
-|---|---:|---:|---:|
-| Linear Regression | 194.30 | 644.19 | 0.8218 |
-| CatBoost | 120.13 | 632.85 | 0.8280 |
-| Robust CatBoost | 112.57 | 634.76 | 0.8270 |
-| Rate Per Mile | 109.98 | 634.46 | 0.8271 |
+| Fold | Training Period | Validation Period |
+|---|---|---|
+| 1 | Jan–Apr | May–Jun |
+| 2 | Jan–Jun | Jul–Aug |
+| 3 | Jan–Aug | Sep–Oct |
+
+Chronological splitting reflects the real-world requirement
+of predicting future freight rates using historical information.
+
+## Model Comparison
+
+| Model | Average CV MAE ($) |
+|---|---:|
+| Median Baseline | 249.25 |
+| Linear Regression | 184.65 |
+| Random Forest | 170.59 |
+| CatBoost (Rate Per Mile) | 139.60 |
+| Optimized CatBoost | 138.64 |
+| XGBoost | 137.47 |
+| LightGBM | 136.71 |
+| Initial Ensemble | 135.46 |
+| Tuned Ensemble | 134.95 |
+
+## Final Model
+
+A 50:50 ensemble of XGBoost and LightGBM, trained
+to predict freight rates per mile using distance-weighted
+absolute error.
+
+Final price = predicted rate per mile × distance.
+
+### Performance
+
+Pooled out-of-fold metrics:
+
+- MAE: $135.12
+- RMSE: $634.87
+- R²: 0.8260
+
+These results are based on chronological model-selection
+folds. The independent final validation metrics are
+calculated by Spotter after submission.
+
+## Project Structure
+
+- data/ — Provided datasets (excluded from version control)
+- notebooks/ — Data exploration and distribution analysis
+- experiments/ — Model comparisons and research experiments
+- src/preprocess.py — Data cleaning and feature engineering
+- src/final_model.py — Ensemble training and inference
+- src/predict.py — Final prediction generation
+- tests/ — Automated preprocessing tests
+- score.py — Provided scoring script
+- requirements.txt — Project dependencies
 
 ## Setup
 
-Python 3.12 is recommended.
+Python 3.12 recommended.
 
-Place the provided datasets inside the data folder:
+Create a virtual environment and install dependencies:
+
+```bash
+python -m venv .venv
+```
+
+Activate the environment, then run:
+
+```bash
+python -m pip install -r requirements.txt
+```
+
+Place the supplied datasets inside data/:
 
 - train_test.csv
 - validation.csv
 - validation_predictions_template.csv
 - december_chart_inputs.csv
 
-The datasets are excluded from GitHub to protect company data.
+## Running the Solution
 
-Install dependencies:
-
-```bash
-python -m pip install -r requirements.txt
-```
-
-## Run the project
-
-Explore the data:
+Train and save the final model:
 
 ```bash
-python notebooks/explore_data.py
-```
-
-Train the model:
-
-```bash
-python src/train.py
+python -m src.final_model
 ```
 
 Generate predictions:
 
 ```bash
-python src/predict.py
+python -m src.predict
 ```
 
 Validate predictions and generate the December chart:
@@ -65,11 +121,35 @@ Validate predictions and generate the December chart:
 python score.py --predictions validation_predictions.csv --december-predictions data/december_chart_inputs.csv
 ```
 
+## Testing
+
+```bash
+python -m unittest discover -s tests -v
+```
+
+## Reproducing Experiments
+
+```bash
+python -m experiments.baseline_check
+python -m experiments.ensemble_tuning
+python -m experiments.imputation_check
+python -m experiments.error_analysis
+python -m experiments.anomaly_check
+```
+
+## Limitations
+
+- Unusual freight prices are difficult to predict from available inputs.
+- Market conditions and feature relationships change over time.
+- November and December target prices are unavailable.
+- Only one year of historical data is provided, limiting
+  the ability to learn annual seasonality.
+- Production deployment would require monitoring for
+  data drift and prediction errors.
+
 ## Outputs
 
-- freight_model.cbm
+- freight_ensemble.joblib
 - validation_predictions.csv
+- data/december_chart_inputs.csv (with predictions)
 - scorer_results/candidate_december.png
-
-The final model is retrained on all 48,000 labeled records
-after model selection.
