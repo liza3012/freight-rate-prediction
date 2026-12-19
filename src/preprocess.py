@@ -23,22 +23,27 @@ def validate_inputs(df):
     if df[["pickup", "delivery", "equipment"]].isna().any().any():
         raise ValueError("Missing location or equipment values")
 
+def clean_weight(weight, recover_negative=False):
+    weight = pd.to_numeric(weight, errors="coerce")
+
+    if recover_negative:
+        weight = weight.abs()
+
+    return weight.where(
+        (weight > 0) & np.isfinite(weight),
+        np.nan
+    )
+
 def clean_data(df):
     validate_inputs(df)
     df = df.copy()
 
     df["distance"] = pd.to_numeric(df["distance"])
-    df["weight"] = pd.to_numeric(df["weight"], errors="coerce")
-
-    df.loc[
-        (df["weight"] <= 0) | (~np.isfinite(df["weight"])),
-        "weight"
-    ] = np.nan
-
+    df["weight"] = clean_weight(df["weight"])
     df["date"] = pd.to_datetime(df["date"])
 
     return df
-
+    
 def create_features(df):
     df = df.copy()
     df["month"] = df["date"].dt.month

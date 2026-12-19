@@ -2,17 +2,14 @@ import pandas as pd
 from sklearn.metrics import mean_absolute_error
 from src.preprocess import clean_data
 from src.final_model import FEATURES, train_ensemble, predict_ensemble
-from experiments.route_history import add_route_history
+from experiments.legacy.route_history import add_route_history
+from src.config import FOLDS
 
 df = clean_data(pd.read_csv("data/train_test.csv"))
 
 extended_features = FEATURES + ["historical_route_rpm"]
 
-folds = [
-    ("2025-05-01", "2025-07-01"),
-    ("2025-07-01", "2025-09-01"),
-    ("2025-09-01", "2025-11-01")
-]
+folds= FOLDS
 
 scores = []
 

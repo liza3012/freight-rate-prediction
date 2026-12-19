@@ -2,15 +2,12 @@ import pandas as pd
 from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
 from src.preprocess import clean_data
 from src.final_model import train_geo_ensemble, predict_ensemble, prepare_geo_data
+from src.config import FOLDS
 
 df = pd.read_csv("data/train_test.csv")
 df["date"] = pd.to_datetime(df["date"])
 
-folds = [
-    ("2025-05-01", "2025-07-01"),
-    ("2025-07-01", "2025-09-01"),
-    ("2025-09-01", "2025-11-01")
-]
+folds = FOLDS
 
 records = []
 
@@ -74,7 +71,10 @@ from pathlib import Path
 from xgboost import DMatrix
 from src.final_model import prepare_inputs
 
-sample = test.sample(n=200, random_state=42)
+import joblib
+
+bundle = joblib.load("freight_ensemble.joblib")
+sample = pd.read_csv("data/validation.csv")
 
 X, _ = prepare_inputs(
     prepare_geo_data(sample, bundle["coordinate_lookup"]),
@@ -91,8 +91,13 @@ lgb_shap = bundle["lightgbm"].predict(X, pred_contrib=True)
 
 ensemble_shap = (xgb_shap + lgb_shap) / 2
 
+dollar_shap = (
+    ensemble_shap[:, :-1]
+    * X["distance"].to_numpy()[:, None]
+)
+
 importance = pd.Series(
-    np.abs(ensemble_shap[:, :-1]).mean(axis=0),
+    np.abs(dollar_shap).mean(axis=0),
     index=X.columns
 ).sort_values()
 
@@ -103,7 +108,7 @@ Path("scorer_results").mkdir(exist_ok=True)
 
 importance.plot(kind="barh", figsize=(10, 6))
 plt.title("Ensemble SHAP Feature Importance")
-plt.xlabel("Mean Absolute SHAP Value ($ per mile)")
+plt.xlabel("Mean Absolute SHAP Value ($ per load)")
 plt.tight_layout()
 plt.savefig("scorer_results/shap_importance.png")
 contributions = pd.Series(
@@ -135,4 +140,41 @@ print("Unusual loads MAE:",
 print("Unusual loads share of total absolute error:",
       analysis.loc[unusual, "absolute_error"].sum()
       / analysis["absolute_error"].sum() * 100)
-plt.show()
+
+import json
+
+fold_mae = [
+    float(record["absolute_error"].mean())
+    for record in records
+]
+
+metrics = {
+    "fold_mae": fold_mae,
+    "average_fold_mae": float(np.mean(fold_mae)),
+    "pooled_mae": float(analysis["absolute_error"].mean()),
+    "rmse": float(mean_squared_error(
+        analysis["posted_rate"], analysis["predicted_rate"]
+    ) ** 0.5),
+    "r2": float(r2_score(
+        analysis["posted_rate"], analysis["predicted_rate"]
+    )),
+    "normal_load_mae": float(
+        analysis.loc[~unusual, "absolute_error"].mean()
+    ),
+    "unusual_load_mae": float(
+        analysis.loc[unusual, "absolute_error"].mean()
+    ),
+    "unusual_load_percentage": float(unusual.mean() * 100),
+    "unusual_error_share": float(
+        analysis.loc[unusual, "absolute_error"].sum()
+        / analysis["absolute_error"].sum() * 100
+    )
+}
+
+Path("metrics.json").write_text(
+    json.dumps(metrics, indent=4),
+    encoding="utf-8"
+)
+
+plt.close()
+print("Metrics saved successfully!")

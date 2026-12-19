@@ -8,3 +8,4 @@ scorer_results/
 *.pdf
 *.joblib
 december_predictions.csv
+*.zip

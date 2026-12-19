@@ -4,8 +4,11 @@ import joblib
 
 from xgboost import XGBRegressor
 from lightgbm import LGBMRegressor
-from src.preprocess import clean_data, create_features
-
+from src.preprocess import clean_data, create_features, clean_weight
+from src.config import GEO_FEATURES, XGB_PARAMS, LGB_PARAMS, RECENCY_DAYS
+import json
+from pathlib import Path
+from importlib.metadata import version
 
 # Original features for reproducing earlier experiments
 FEATURES = [
@@ -15,13 +18,6 @@ FEATURES = [
 ]
 
 CATEGORICAL = ["equipment", "pickup", "delivery", "route"]
-
-# Selected features for the final geographic model
-GEO_FEATURES = [
-    "distance", "weight", "equipment", "day_of_week",
-    "pickup_lat", "pickup_lon",
-    "delivery_lat", "delivery_lon"
-]
 
 
 def build_city_lookup(df):
@@ -39,9 +35,7 @@ def build_city_lookup(df):
 def prepare_geo_data(df, lookup):
     df = df.copy()
 
-    df["weight"] = pd.to_numeric(
-        df["weight"], errors="coerce"
-    ).abs()
+    df["weight"] = clean_weight(df["weight"], recover_negative=True)
 
     for location in ["pickup", "delivery"]:
         for coordinate in ["lat", "lon"]:
@@ -112,28 +106,24 @@ def train_ensemble(df, features=None, tuned=True, recency_days=None):
         age = (dates.max() - dates).dt.days
         weights = weights * (0.5 ** (age / recency_days))
 
-    xgb = XGBRegressor(
-        n_estimators=800 if tuned else 500,
-        max_depth=6,
-        learning_rate=0.03 if tuned else 0.05,
-        reg_lambda=5 if tuned else 1,
-        objective="reg:absoluteerror",
-        enable_categorical=True,
-        tree_method="hist",
-        random_state=42,
-        n_jobs=4
-    )
+    xgb_params = XGB_PARAMS.copy()
+    lgb_params = LGB_PARAMS.copy()
 
-    lgb = LGBMRegressor(
-        n_estimators=500,
-        num_leaves=63 if tuned else 31,
-        learning_rate=0.03 if tuned else 0.05,
-        reg_lambda=5 if tuned else 0,
-        objective="regression_l1",
-        random_state=42,
-        verbosity=-1,
-        n_jobs=4
-    )
+    if not tuned:
+        xgb_params.update(
+            n_estimators=500,
+            learning_rate=0.05,
+            reg_lambda=1
+        )
+
+        lgb_params.update(
+            num_leaves=31,
+            learning_rate=0.05,
+            reg_lambda=0
+        )
+
+    xgb = XGBRegressor(**xgb_params)
+    lgb = LGBMRegressor(**lgb_params)
 
     xgb.fit(X, y, sample_weight=weights)
     lgb.fit(X, y, sample_weight=weights)
@@ -145,7 +135,6 @@ def train_ensemble(df, features=None, tuned=True, recency_days=None):
         "features": list(features)
     }
 
-
 def train_geo_ensemble(df):
     lookup = build_city_lookup(df)
     data = prepare_geo_data(df, lookup)
@@ -153,10 +142,18 @@ def train_geo_ensemble(df):
     bundle = train_ensemble(
         data,
         features=GEO_FEATURES,
-        recency_days=30
+        recency_days=RECENCY_DAYS
     )
 
     bundle["coordinate_lookup"] = lookup
+
+    rates = pd.to_numeric(data["posted_rate"]) / pd.to_numeric(data["distance"])
+
+    bundle["fallback_rates"] = (
+        rates.groupby(data["equipment"]).median().to_dict()
+    )
+
+    bundle["global_fallback_rate"] = float(rates.median())
 
     return bundle
 
@@ -185,11 +182,32 @@ def predict_ensemble(df, bundle):
     return predictions
 
 
+
 if __name__ == "__main__":
     df = pd.read_csv("data/train_test.csv")
 
     bundle = train_geo_ensemble(df)
 
     joblib.dump(bundle, "freight_ensemble.joblib")
+
+    metadata = {
+        "model": "XGBoost-LightGBM ensemble",
+        "training_start": str(pd.to_datetime(df["date"]).min().date()),
+        "training_end": str(pd.to_datetime(df["date"]).max().date()),
+        "training_rows": len(df),
+        "features": GEO_FEATURES,
+        "recency_half_life": RECENCY_DAYS,
+        "xgboost_params": XGB_PARAMS,
+        "lightgbm_params": LGB_PARAMS,
+        "library_versions": {
+            name: version(name)
+            for name in ["pandas", "numpy", "xgboost", "lightgbm"]
+        }
+    }
+
+    Path("model_metadata.json").write_text(
+        json.dumps(metadata, indent=4),
+        encoding="utf-8"
+    )
 
     print("Final geographic ensemble trained and saved successfully!")

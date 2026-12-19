@@ -2,6 +2,7 @@ import pandas as pd
 import sys
 from sklearn.metrics import mean_absolute_error
 from src.final_model import train_ensemble, predict_ensemble
+from src.config import FOLDS, GEO_FEATURES
 
 df = pd.read_csv("data/train_test.csv")
 df["date"] = pd.to_datetime(df["date"])
@@ -10,17 +11,9 @@ df["date"] = pd.to_datetime(df["date"])
 if "--negative-as-missing" not in sys.argv:
     df["weight"] = pd.to_numeric(df["weight"], errors="coerce").abs()
 
-features = [
-    "distance", "weight", "equipment", "day_of_week",
-    "pickup_lat", "pickup_lon", "delivery_lat", "delivery_lon"
-]
+features = GEO_FEATURES
 
-folds = [
-    ("2025-05-01", "2025-07-01"),
-    ("2025-07-01", "2025-09-01"),
-    ("2025-09-01", "2025-11-01")
-]
-
+folds = FOLDS
 results = []
 
 for half_life in ([30] if "--negative-as-missing" in sys.argv else [None, 30, 60, 90]):

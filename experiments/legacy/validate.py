@@ -2,15 +2,12 @@ import pandas as pd
 from src.preprocess import clean_data, create_features
 from catboost import CatBoostRegressor
 from sklearn.metrics import mean_absolute_error, mean_squared_error
+from src.config import FOLDS
 
 df = pd.read_csv("data/train_test.csv")
 df = create_features(clean_data(df))
 
-folds = [
-    ("2025-05-01", "2025-07-01"),
-    ("2025-07-01", "2025-09-01"),
-    ("2025-09-01", "2025-11-01")
-]
+folds = FOLDS
 
 features = [
     "distance", "weight", "equipment", "pickup", "delivery",
@@ -43,7 +40,7 @@ for start, end in folds:
         train["posted_rate"] / train["distance"],
         sample_weight=train["distance"] / train["distance"].mean()
     )
-    
+
     predictions = model.predict(test[features]) * test["distance"]
 
     mae = mean_absolute_error(test["posted_rate"], predictions)

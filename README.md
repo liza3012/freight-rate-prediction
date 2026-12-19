@@ -1,155 +1,232 @@
 # Freight Rate Prediction
 
-An ML pipeline for predicting freight transportation prices
-from historical shipment records.
+A machine learning pipeline for estimating freight transportation
+prices from historical shipment data.
 
 ## Dataset
 
-- Development data: 48,000 labeled loads (January–October 2025)
-- Final validation: 12,000 unlabeled loads (November–December 2025)
+- Training data: 48,000 loads (January–October 2025)
+- Final validation: 12,000 loads (November–December 2025)
 - December chart: 31 fixed-route daily predictions
-- Target variable: posted_rate
+- Target: posted_rate
 
-## Approach
+## Data Quality and Findings
 
-- Identified missing values, invalid weights and unusual freight prices.
-- Compared native missing-value handling and two median imputation strategies.
-- Investigated temporal distribution shifts and unstable quote signals.
-- Engineered route, calendar and cyclical weekday features.
-- Used expanding-window time-series cross-validation.
-- Compared regression models and tuned their hyperparameters.
-- Selected a distance-weighted XGBoost and LightGBM ensemble.
-- Investigated model errors and feature importance using TreeSHAP.
+| Issue | Training records | Treatment |
+|---|---:|---|
+| Missing weights | 300 | Native missing-value handling |
+| Negative weights | 292 | Absolute value correction |
+| Missing market index | 374 | Feature excluded |
+| Unusual rates per mile | 646 | Robust absolute-error loss |
+
+Negative weights were treated as probable sign errors after
+examining their distribution and comparing cleaning strategies.
+
+Approximately 12.06% of final validation loads contain cities
+not present in the training dataset. Geographic coordinates
+were therefore used instead of city names.
+
+The quote_signal feature was excluded because its correlation
+with rate per mile changes direction across months.
+
+The market_index feature was excluded because its predictive
+relationship was unstable across chronological validation folds.
 
 ## Validation Strategy
 
-| Fold | Training Period | Validation Period |
-|---|---|---|
-| 1 | Jan–Apr | May–Jun |
-| 2 | Jan–Jun | Jul–Aug |
-| 3 | Jan–Aug | Sep–Oct |
+Expanding-window validation was used instead of random splitting
+to reflect real-world forecasting of future freight rates.
 
-Chronological splitting reflects the real-world requirement
-of predicting future freight rates using historical information.
+| Fold | Training | Testing | MAE ($) |
+|---|---|---|---:|
+| 1 | Jan–Apr | May–Jun | 156.73 |
+| 2 | Jan–Jun | Jul–Aug | 127.31 |
+| 3 | Jan–Aug | Sep–Oct | 99.23 |
+
+September–October was used to assess recent-period performance,
+but it was also examined during earlier experiments. Therefore,
+it is not claimed as a completely untouched holdout.
 
 ## Model Comparison
 
 | Model | Average CV MAE ($) |
 |---|---:|
-| Median Baseline | 249.25 |
-| Linear Regression | 184.65 |
+| Median baseline | 249.25 |
+| Linear regression | 184.65 |
 | Random Forest | 170.59 |
-| CatBoost (Rate Per Mile) | 139.60 |
-| Optimized CatBoost | 138.64 |
+| CatBoost | 139.60 |
+| Tuned CatBoost | 138.64 |
 | XGBoost | 137.47 |
 | LightGBM | 136.71 |
-| Initial Ensemble | 135.46 |
-| Tuned Ensemble | 134.95 |
+| Original tuned ensemble | 134.95 |
+| Final geographic ensemble | **127.76** |
 
 ## Final Model
 
-A 50:50 ensemble of XGBoost and LightGBM, trained
-to predict freight rates per mile using distance-weighted
-absolute error.
+The final model combines XGBoost and LightGBM predictions
+using equal weights.
 
-Final price = predicted rate per mile × distance.
+Both models predict the freight rate per mile using
+distance-weighted absolute-error loss.
 
-### Performance
+Final freight price = predicted rate per mile × distance.
 
-Pooled out-of-fold metrics:
+A 30-day recency half-life gives greater importance
+to recent training records.
 
-- MAE: $135.12
-- RMSE: $634.87
-- R²: 0.8260
+### Recency Selection
 
-These results are based on chronological model-selection
-folds. The independent final validation metrics are
-calculated by Spotter after submission.
+| Half-life | Selection MAE, folds 1–2 | Fold 3 MAE |
+|---|---:|---:|
+| None | 151.71 | 99.02 |
+| 30 days | 142.02 | 99.23 |
+| 60 days | 143.01 | 98.47 |
+| 90 days | 144.38 | 97.84 |
 
-## Project Structure
+The 30-day configuration performed best on the selection
+folds, although longer half-lives performed slightly better
+on fold 3. Recency weighting is therefore a fold-dependent
+improvement rather than a universal advantage.
 
-- data/ — Provided datasets (excluded from version control)
-- notebooks/ — Data exploration and distribution analysis
-- experiments/ — Model comparisons and research experiments
-- src/preprocess.py — Data cleaning and feature engineering
-- src/final_model.py — Ensemble training and inference
-- src/predict.py — Final prediction generation
-- tests/ — Automated preprocessing tests
-- score.py — Provided scoring script
-- requirements.txt — Project dependencies
+### Feature Ablation
+
+Measured on folds 1–2:
+
+| Configuration | MAE ($) |
+|---|---:|
+| All features | 142.02 |
+| Without weekday | 143.00 |
+| Without geography | 149.76 |
+| Without weight | 151.79 |
+| Without equipment | 186.45 |
+
+Every tested feature group contributed to performance.
+
+### Unseen-City Evaluation
+
+Eight cities were deliberately excluded from training.
+
+| Model | MAE ($) |
+|---|---:|
+| Original ensemble | 117.37 |
+| Geographic ensemble | 105.31 |
+
+The geographic model reduced error by approximately 10.3%
+on 2,516 simulated unseen-city loads.
+
+## Final Performance
+
+| Metric | Value |
+|---|---:|
+| Average fold MAE | $127.76 |
+| Pooled MAE | $127.93 |
+| RMSE | $633.60 |
+| R² | 0.8267 |
+| Normal-load MAE | $76.64 |
+| Unusual-load MAE | $3,925.50 |
+
+Only 1.33% of evaluated loads account for 40.89% of
+total absolute prediction error.
+
+These are development-data results. Final validation
+accuracy is calculated by Spotter after submission.
+
+## Explainability
+
+TreeSHAP contributions were calculated for both models
+and combined across all 12,000 validation loads.
+
+Contributions were converted from rates per mile to
+dollar amounts using each load's distance.
+
+Distance, equipment and weight were the most important
+features in this analysis.
+
+## December Forecast
+
+The fixed-route December forecast reflects learned weekday
+pricing patterns. Christmas Day shares the same weekday
+effect as other Thursdays; no separate holiday effect
+has been modeled.
+
+The chart is generated by the provided score.py script.
 
 ## Setup
 
-Python 3.12 recommended.
+Python 3.12 is recommended.
 
-Create a virtual environment and install dependencies:
-
-```bash
-python -m venv .venv
-```
-
-Activate the environment, then run:
-
-```bash
-python -m pip install -r requirements.txt
-```
-
-Place the supplied datasets inside data/:
+Place the supplied datasets inside the data directory:
 
 - train_test.csv
 - validation.csv
 - validation_predictions_template.csv
 - december_chart_inputs.csv
 
-## Running the Solution
-
-Train and save the final model:
+Install dependencies:
 
 ```bash
-python -m src.final_model
+python -m pip install -r requirements.txt
 ```
 
-Generate predictions:
+## Run the Complete Pipeline
 
 ```bash
-python -m src.predict
+python -m src.run
 ```
 
-Validate predictions and generate the December chart:
+This executes automated tests, model training, prediction
+generation, submission validation and error analysis.
+
+## Reproduce Additional Experiments
 
 ```bash
-python score.py --predictions validation_predictions.csv --december-predictions data/december_chart_inputs.csv
+python -m experiments.geo_check
+python -m experiments.ablation_check
+python -m experiments.unseen_city_check
 ```
 
-## Testing
+## Project Structure
 
-```bash
-python -m unittest discover -s tests -v
-```
-
-## Reproducing Experiments
-
-```bash
-python -m experiments.baseline_check
-python -m experiments.ensemble_tuning
-python -m experiments.imputation_check
-python -m experiments.error_analysis
-python -m experiments.anomaly_check
-```
-
-## Limitations
-
-- Unusual freight prices are difficult to predict from available inputs.
-- Market conditions and feature relationships change over time.
-- November and December target prices are unavailable.
-- Only one year of historical data is provided, limiting
-  the ability to learn annual seasonality.
-- Production deployment would require monitoring for
-  data drift and prediction errors.
+- src/config.py — Shared model parameters and validation folds
+- src/preprocess.py — Validation and data cleaning
+- src/final_model.py — Training and inference
+- src/predict.py — Prediction generation
+- src/run.py — Complete pipeline entry point
+- experiments/ — Model evaluation and research experiments
+- notebooks/ — Exploratory data analysis
+- tests/ — Automated tests
+- .github/workflows/ — Continuous integration
+- score.py — Provided submission checker
+- src/inference.py — Batch inference and fallback handling
+- experiments/legacy/ — Historical model experiments
 
 ## Outputs
 
-- freight_ensemble.joblib
 - validation_predictions.csv
-- data/december_chart_inputs.csv (with predictions)
+- december_predictions.csv
 - scorer_results/candidate_december.png
+- scorer_results/shap_importance.png
+- metrics.json
+- model_metadata.json
+- freight_ensemble.joblib
+
+## Production Considerations
+
+The prediction pipeline handles recoverable bad rows using
+historical median rates. Invalid distances are flagged
+for manual correction.
+
+For production deployment, I would monitor feature
+distribution changes, prediction errors, unseen locations
+and fallback frequency.
+
+Periodic retraining should be evaluated using newly
+available labeled freight records.
+
+## Limitations
+
+- Only one year of historical data is available.
+- Annual seasonality and holiday effects are not established.
+- Unusual prices remain difficult to predict.
+- Final November–December target prices are unavailable.
+- Model performance may change as market conditions evolve.
